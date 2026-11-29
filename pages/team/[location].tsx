@@ -11,6 +11,7 @@ import type { SessionUser, Shift, Employee, Location } from '@/types'
 import { DAYS, DAY_SHORT, LOCATION_LABELS } from '@/types'
 import Spinner from '@/components/ui/Spinner'
 import { isScheduleLocation } from '@/lib/schedule-view'
+import ReleaseUpdatesWidget from '@/components/release/ReleaseUpdatesWidget'
 
 interface Props {
   user: SessionUser
@@ -116,6 +117,8 @@ export default function TeamView({ user, location, initialWeek, initialYear }: P
           {LOCATION_LABELS[location]}
         </div>
       </div>
+
+      {location === 'both' && <ReleaseUpdatesWidget audience="employee" />}
 
       {loading ? (
         <div className="loading-row"><Spinner /> Laden…</div>
