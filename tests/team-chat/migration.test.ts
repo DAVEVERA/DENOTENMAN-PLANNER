@@ -11,6 +11,10 @@ const sql = migrationNames.length === 1
   ? readFileSync(path.join(migrationsDirectory, migrationNames[0]), 'utf8')
   : ''
 const canonicalSchema = readFileSync(path.join(process.cwd(), 'supabase', 'schema.sql'), 'utf8')
+const archiveValidatorMigration = readFileSync(
+  path.join(migrationsDirectory, '20261129090000_shift_validator_ignores_archived_shifts.sql'),
+  'utf8',
+)
 
 const tables = [
   'planner20_team_conversations',
@@ -66,7 +70,7 @@ test('uses exactly one Supabase CLI-generated operational team chat migration', 
   assert.equal(migrationNames.length, 1, `Expected one operational migration, found: ${migrationNames.join(', ') || 'none'}`)
 })
 
-test('mirrors the migration exactly in one bounded canonical schema section', () => {
+test('mirrors the original migration with the additive validator update', () => {
   const startMarker = '-- Operational team chat'
   const endMarker = '-- End operational team chat'
   const start = canonicalSchema.indexOf(startMarker)
@@ -77,7 +81,11 @@ test('mirrors the migration exactly in one bounded canonical schema section', ()
   assert.equal(canonicalSchema.indexOf(startMarker, start + startMarker.length), -1, 'Operational section is duplicated')
   assert.equal(canonicalSchema.indexOf(endMarker, end + endMarker.length), -1, 'Operational end marker is duplicated')
   assert.ok(end > start, 'Operational schema markers are out of order')
-  assert.equal(canonicalSchema.slice(start, end).trimEnd(), sql.trimEnd())
+  const validatorPattern = /create\s+or\s+replace\s+function\s+public\.planner20_validate_shift_assignment_statement\(\)[\s\S]+?\$shift_assignment_statement_validator\$;/i
+  const updatedDefinition = archiveValidatorMigration.match(validatorPattern)?.[0] ?? ''
+  assert.ok(updatedDefinition, 'Missing updated validator function')
+  const normalized = (value: string) => value.replace(/\r\n/g, '\n').trimEnd()
+  assert.equal(normalized(canonicalSchema.slice(start, end)), normalized(sql.replace(validatorPattern, updatedDefinition)))
 })
 
 test('contains no destructive SQL', () => {
@@ -501,14 +509,15 @@ test('returns the stable exchange response contract', () => {
 })
 
 test('ignores archived shifts when validating overlap and approved leave', () => {
-  assert.ok(shiftStatementValidator, 'Missing isolated AFTER STATEMENT shift validator body')
+  const updatedValidator = archiveValidatorMigration.match(/as\s+\$shift_assignment_statement_validator\$([\s\S]+?)\$shift_assignment_statement_validator\$;/i)?.[1] ?? ''
+  assert.ok(updatedValidator, 'Missing additive shift validator migration')
 
-  const overlapBlock = shiftStatementValidator.match(/if\s+exists\s*\([\s\S]+?planner20_shift_overlap/i)?.[0] ?? ''
+  const overlapBlock = updatedValidator.match(/if\s+exists\s*\([\s\S]+?planner20_shift_overlap/i)?.[0] ?? ''
   assert.ok(overlapBlock, 'Missing bounded overlap check block')
   assert.match(overlapBlock, /changed_shift\.archived_at\s+is\s+null/i)
   assert.match(overlapBlock, /existing_shift\.archived_at\s+is\s+null/i)
 
-  const afterOverlap = shiftStatementValidator.slice(shiftStatementValidator.search(/planner20_shift_overlap/i))
+  const afterOverlap = updatedValidator.slice(updatedValidator.search(/planner20_shift_overlap/i))
   const leaveBlock = afterOverlap.match(/if\s+exists\s*\([\s\S]+?planner20_shift_approved_leave/i)?.[0] ?? ''
   assert.ok(leaveBlock, 'Missing bounded approved-leave check block')
   assert.match(leaveBlock, /changed_shift\.archived_at\s+is\s+null/i)
